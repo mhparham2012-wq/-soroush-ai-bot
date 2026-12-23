@@ -9,7 +9,7 @@ import aiohttp
 from spluslib import SplusClient
 
 PHONE = "+4915234780907"
-GROQ_API_KEY = "gsk_Jqcul6dxHCbI6nsuRyDHWGdyb3FYKSLoIC>
+GROQ_API_KEY = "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"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 # Change to "openai/gpt-oss-20b" if you hit rate limits.
