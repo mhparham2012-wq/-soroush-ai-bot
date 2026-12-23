@@ -8,8 +8,8 @@ import time
 import aiohttp
 from spluslib import SplusClient
 
-PHONE = "+4915234780907"
-GROQ_API_KEY = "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"
+SPLUS_SESSION = os.environ.get("SPLUS_SESSION", "").strip()
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 # Change to "openai/gpt-oss-20b" if you hit rate limits.
@@ -275,7 +275,12 @@ def format_leaderboard(chat_id):
     return "\n".join(lines)
 
 
-client = SplusClient("my_splus_session")
+missing = [n for n, v in (("SPLUS_SESSION", SPLUS_SESSION), ("GROQ_API_KEY", GROQ_API_KEY)) if not v]
+if missing:
+    raise SystemExit(f"Missing variables: {', '.join(missing)}")
+
+# device_model must be set, otherwise spluslib puts the session string in it.
+client = SplusClient(SPLUS_SESSION, device_model="Soroush AI Bot")
 
 
 @client.on_message()
@@ -454,7 +459,11 @@ async def handler(event):
 
 async def main():
     global MY_ID, MY_USERNAME
-    await client.start(PHONE)
+    # Never start a phone login here: a server cannot type the code, and
+    # repeated code requests get the account FLOOD_WAIT.
+    await client.connect()
+    if not await client.is_user_authorized():
+        raise SystemExit("SPLUS_SESSION is invalid or revoked. Run login.py again.")
     me = await client.get_me()
     MY_ID = extract_id(me)
     MY_USERNAME = extract_username(me)
