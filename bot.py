@@ -7,6 +7,7 @@ import re
 import time
 import aiohttp
 from spluslib import SplusClient
+from spluslib._base.sessions import StringSession
 
 SPLUS_SESSION = os.environ.get("SPLUS_SESSION", "").strip()
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
@@ -279,8 +280,29 @@ missing = [n for n, v in (("SPLUS_SESSION", SPLUS_SESSION), ("GROQ_API_KEY", GRO
 if missing:
     raise SystemExit(f"Missing variables: {', '.join(missing)}")
 
-# device_model must be set, otherwise spluslib puts the session string in it.
-client = SplusClient(SPLUS_SESSION, device_model="Soroush AI Bot")
+
+
+def parse_session(value):
+    """Find the session string even if quotes, the variable name or log lines were pasted with it."""
+    value = value.removeprefix("SPLUS_SESSION=")
+    candidate = ""
+    for part in value.replace('"', " ").replace("'", " ").split():
+        candidate += part
+        try:
+            session = StringSession(candidate)
+        except Exception:
+            continue  # incomplete so far; the string may be wrapped over lines
+        if session.auth_key:
+            return session
+    # Never print the value: it gives full access to the account.
+    raise SystemExit(
+        "SPLUS_SESSION is not a complete session string. "
+        "Copy only the long line starting with 1 that login.py prints."
+    )
+
+
+# device_model must be set, otherwise spluslib puts the session in it.
+client = SplusClient(parse_session(SPLUS_SESSION), device_model="Soroush AI Bot")
 
 
 @client.on_message()
