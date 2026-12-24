@@ -12,10 +12,12 @@ from spluslib._base.sessions import StringSession
 
 # ====================== تنظیمات ======================
 SPLUS_SESSION = os.environ.get("SPLUS_SESSION", "").strip()
-GEMINI_API_KEY = os.environ.get("AQ.Ab8RN6L5h9xiL5MIamGrt_Dr5cR7Pzl46_YGzGUsw7_UPkfVMQ").strip()
-
+GEMINI_API_KEY = os.environ.get(
+    "GEMINI_API_KEY",
+    "AQ.Ab8RN6Ij2l-WCWsPMUjcgGr7S7HQB97zqlSFhU0PSqVwKEuTHQ"
+).strip()
 # اول مدل قوی‌تر، بعد مدل سبک‌تر (fallback)
-MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
 GEMINI_URL_TEMPLATE = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
 MEMORY_FILE = "memory.json"
 MAX_HISTORY = 18
