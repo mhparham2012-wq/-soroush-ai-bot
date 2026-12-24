@@ -5,16 +5,18 @@ import os
 import random
 import re
 import time
-import aiohttp
+import urllib.error
+import urllib.request
 from spluslib import SplusClient
 from spluslib._base.sessions import StringSession
 
+# ====================== تنظیمات ======================
 SPLUS_SESSION = os.environ.get("SPLUS_SESSION", "").strip()
-GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
-GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "AQ.Ab8RN6J2zigZ8fGH1kpnIyjYmJeuU2ilq7S_n7Jpjl3JAcqlRg").strip()
 
-# Change to "openai/gpt-oss-20b" if you hit rate limits.
-MODEL = "openai/gpt-oss-120b"
+# اول مدل قوی‌تر، بعد مدل سبک‌تر (fallback)
+MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 
 MEMORY_FILE = "memory.json"
 MAX_HISTORY = 18
@@ -22,6 +24,9 @@ COOLDOWN_SECONDS = 2.5
 
 MY_ID = None
 MY_USERNAME = None
+
+# حافظه conversation برای Gemini
+interaction_history = {}
 
 # In-memory active games and cooldowns
 active_guess_games = {}
@@ -161,63 +166,67 @@ Other rules:
 """
 
 
-async def call_groq(messages, temperature=0.75, max_tokens=2048):
-    headers = {
-        "Authorization": f"Bearer {GROQ_API_KEY}",
-        "Content-Type": "application/json",
+def post_json(url, data, headers=None):
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(data).encode("utf-8"),
+        headers={"Content-Type": "application/json", **(headers or {})},
+    )
+    with urllib.request.urlopen(request, timeout=90) as response:
+        return json.load(response)
+
+
+def call_gemini(model, chat_id, text, system_prompt):
+    body = {
+        "model": model,
+        "input": text,
+        "system_instruction": system_prompt
     }
-    payload = {
-        "model": MODEL,
-        "messages": messages,
-        "temperature": temperature,
-        "max_completion_tokens": max_tokens,
-        "reasoning_effort": "low",
-    }
+    headers = {"x-goog-api-key": GEMINI_API_KEY}
+
+    if chat_id in interaction_history:
+        body["previous_interaction_id"] = interaction_history[chat_id]
+
     try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                GROQ_URL,
-                headers=headers,
-                json=payload,
-                timeout=aiohttp.ClientTimeout(total=45),
-            ) as resp:
-                data = await resp.json()
-                if resp.status != 200:
-                    print(f"Groq error {resp.status}: {str(data)[:250]}")
-                    return None, f"Groq error {resp.status}: try again later."
-                choices = data.get("choices") or []
-                if not choices:
-                    return None, "Empty response from AI."
-                content = (choices[0].get("message", {}).get("content") or "").strip()
-                if not content:
-                    print("Groq returned empty content.")
-                    return None, "Reply came out empty. Try again."
-                return content, None
-    except Exception as e:
-        print(f"Request exception: {e}")
-        return None, f"Connection error: {e}"
+        return post_json(GEMINI_URL, body, headers)
+    except urllib.error.HTTPError as error:
+        if error.code in (400, 403, 404) and body.pop("previous_interaction_id", None):
+            interaction_history.pop(chat_id, None)
+            return post_json(GEMINI_URL, body, headers)
+        raise
 
 
-async def ask_ai(chat_id, sender_label, user_text):
-    cid = str(chat_id)
-    history = memory["histories"].setdefault(cid, [])
-    history.append({"role": "user", "content": f"[{sender_label}]: {user_text}"})
-    if len(history) > MAX_HISTORY:
-        history = history[-MAX_HISTORY:]
-        memory["histories"][cid] = history
+def extract_text(result):
+    texts = []
+    for step in result.get("steps", []):
+        if step.get("type") == "user_input":
+            texts = []
+        elif step.get("type") == "model_output":
+            for part in step.get("content", []):
+                if part.get("type") == "text":
+                    texts.append(part.get("text", ""))
+    return "".join(texts).strip()
 
-    messages = [{"role": "system", "content": build_system_prompt(cid)}] + history
-    content, err = await call_groq(messages, temperature=0.7)
-    if err:
-        if history and history[-1]["role"] == "user":
-            history.pop()
-        return err
 
-    history.append({"role": "assistant", "content": content})
-    if len(history) > MAX_HISTORY:
-        memory["histories"][cid] = history[-MAX_HISTORY:]
-    save_memory(memory)
-    return content
+async def ask_ai(chat_id, sender_label, cleaned_text):
+    system_prompt = build_system_prompt(chat_id)
+    full_prompt = f"کاربر ({sender_label}): {cleaned_text}"
+
+    for model in MODELS:
+        try:
+            result = call_gemini(model, chat_id, full_prompt, system_prompt)
+            answer = extract_text(result)
+            if answer:
+                interaction_history[chat_id] = result.get("id")
+                return answer
+        except urllib.error.HTTPError as error:
+            print(f"{model} HTTP {error.code}: {error.read().decode('utf-8', 'replace')[:300]}")
+            continue
+        except Exception as e:
+            print(f"{model} error: {e}")
+            continue
+
+    return "الان نتونستم جواب بدم، یه کم دیگه دوباره امتحان کن."
 
 
 async def one_shot_ai(chat_id, instruction, temperature=0.85):
