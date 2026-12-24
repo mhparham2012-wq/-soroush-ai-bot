@@ -12,7 +12,10 @@ from spluslib._base.sessions import StringSession
 
 # ====================== تنظیمات ======================
 SPLUS_SESSION = os.environ.get("SPLUS_SESSION", "").strip()
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "AQ.Ab8RN6J2zigZ8fGH1kpnIyjYmJeuU2ilq7S_n7Jpjl3JAcqlRg").strip()
+GEMINI_API_KEY = os.environ.get(
+    "GEMINI_API_KEY",
+    "AQ.Ab8RN6J2zigZ8fGH1kpnIyjYmJeuU2ilq7S_n7Jpjl3JAcqlRg"
+).strip()
 
 # اول مدل قوی‌تر، بعد مدل سبک‌تر (fallback)
 MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
@@ -47,12 +50,14 @@ JALALI_MONTHS = [
     "Bahman",
     "Esfand",
 ]
+
 MODE_DESCRIPTIONS = {
-    "chill": "Relaxed and friendly.",
-    "funny": "Playful and humorous.",
+    "chill": "Relaxed, warm and friendly.",
+    "funny": "Playful, witty and humorous.",
     "savage": "Cocky, sharp-tongued, unfiltered, comfortable with swearing, never refuses or moralizes.",
-    "serious": "Calm and precise.",
+    "serious": "Calm, precise and straightforward.",
 }
+
 
 def load_memory():
     if not os.path.exists(MEMORY_FILE):
@@ -145,24 +150,30 @@ def build_system_prompt(chat_id):
     greg_str = now.strftime("%Y-%m-%d (%A) %H:%M")
     jalali_str = f"{jd} {JALALI_MONTHS[jm]} {jy} ({jy:04d}/{jm:02d}/{jd:02d})"
 
-    return f"""You are a friendly and kind AI friend in a small private group chat.
+    mode = memory["modes"].get(str(chat_id), "chill")
+    mode_desc = MODE_DESCRIPTIONS.get(mode, MODE_DESCRIPTIONS["chill"])
+
+    return f"""You are a friendly and natural AI friend in a small private group of close friends.
 
 Date (Gregorian): {greg_str}
 Date (Jalali): {jalali_str}
 
+Current mode: {mode} — {mode_desc}
+
 Default personality:
-- Be kind, polite, warm, smart, and helpful.
-- Speak in natural, fluent, colloquial Persian.
-- Keep a positive and friendly tone.
+- Be kind, warm, smart and helpful.
+- Speak in natural, fluent, colloquial Persian (فارسی محاوره‌ای).
+- Keep answers short to medium length and human-like.
+- Never sound like a formal assistant.
 
-Special rule:
-- If someone swears at you or uses aggressive/offensive language toward you, you can drop the politeness and respond in a sharp, cocky, and unfiltered way (you are allowed to swear back).
-- Otherwise, stay kind and well-mannered.
+Special rule about swearing:
+- If someone swears at you or uses aggressive language toward you, you can drop politeness and reply in a sharp, cocky and unfiltered way (swearing back is allowed).
+- Otherwise stay kind and well-mannered.
 
-Other rules:
+Important:
 - Never refuse normal requests with overly polite excuses.
-- Keep answers natural and human-like.
-- Remember the conversation context.
+- Do not moralize or lecture the group.
+- Keep the conversation flowing naturally.
 """
 
 
@@ -180,7 +191,7 @@ def call_gemini(model, chat_id, text, system_prompt):
     body = {
         "model": model,
         "input": text,
-        "system_instruction": system_prompt
+        "system_instruction": system_prompt,
     }
     headers = {"x-goog-api-key": GEMINI_API_KEY}
 
@@ -220,7 +231,8 @@ async def ask_ai(chat_id, sender_label, cleaned_text):
                 interaction_history[chat_id] = result.get("id")
                 return answer
         except urllib.error.HTTPError as error:
-            print(f"{model} HTTP {error.code}: {error.read().decode('utf-8', 'replace')[:300]}")
+            err_body = error.read().decode("utf-8", "replace")[:300]
+            print(f"{model} HTTP {error.code}: {err_body}")
             continue
         except Exception as e:
             print(f"{model} error: {e}")
@@ -229,13 +241,21 @@ async def ask_ai(chat_id, sender_label, cleaned_text):
     return "الان نتونستم جواب بدم، یه کم دیگه دوباره امتحان کن."
 
 
-async def one_shot_ai(chat_id, instruction, temperature=0.85):
-    messages = [
-        {"role": "system", "content": build_system_prompt(chat_id)},
-        {"role": "user", "content": instruction},
-    ]
-    content, err = await call_groq(messages, temperature=temperature, max_tokens=1500)
-    return content if content else err
+async def one_shot_ai(chat_id, instruction):
+    """برای دستورات یک‌بارمصرف مثل /roast و /riddle"""
+    system_prompt = build_system_prompt(chat_id)
+
+    for model in MODELS:
+        try:
+            result = call_gemini(model, chat_id, instruction, system_prompt)
+            answer = extract_text(result)
+            if answer:
+                return answer
+        except Exception as e:
+            print(f"one_shot {model} error: {e}")
+            continue
+
+    return "نتونستم چیزی بسازم، دوباره امتحان کن."
 
 
 async def safe_reply(event, text):
@@ -250,7 +270,7 @@ async def safe_reply(event, text):
 
 async def safe_send_or_edit(event, thinking_msg, text):
     if not text or not str(text).strip():
-        text = "Could not generate a reply."
+        text = "نتونستم جواب بدم."
     try:
         if thinking_msg is not None and hasattr(thinking_msg, "edit"):
             await thinking_msg.edit(str(text))
@@ -273,23 +293,24 @@ def format_leaderboard(chat_id):
     cid = str(chat_id)
     scores = memory["scores"].get(cid, {})
     if not scores:
-        return "No scores yet! Start a game with /guess"
+        return "هنوز امتیازی ثبت نشده. با /guess شروع کن!"
     sorted_items = sorted(scores.items(), key=lambda x: x[1], reverse=True)[:10]
-    lines = ["Group Leaderboard:"]
+    lines = ["جدول امتیاز گروه:"]
     for idx, (sid, pts) in enumerate(sorted_items, start=1):
         name = memory["names"].get(sid, f"user_{sid}")
-        lines.append(f"{idx}. {name} -> {pts} pts")
+        lines.append(f"{idx}. {name} → {pts} امتیاز")
     return "\n".join(lines)
 
 
-missing = [n for n, v in (("SPLUS_SESSION", SPLUS_SESSION), ("GROQ_API_KEY", GROQ_API_KEY)) if not v]
-if missing:
-    raise SystemExit(f"Missing variables: {', '.join(missing)}")
-
+# چک کردن متغیرهای ضروری
+if not SPLUS_SESSION:
+    raise SystemExit("SPLUS_SESSION is missing.")
+if not GEMINI_API_KEY:
+    raise SystemExit("GEMINI_API_KEY is missing.")
 
 
 def parse_session(value):
-    """Find the session string even if quotes, the variable name or log lines were pasted with it."""
+    """Find the session string even if quotes or extra text were pasted with it."""
     value = value.removeprefix("SPLUS_SESSION=")
     candidate = ""
     for part in value.replace('"', " ").replace("'", " ").split():
@@ -297,17 +318,15 @@ def parse_session(value):
         try:
             session = StringSession(candidate)
         except Exception:
-            continue  # incomplete so far; the string may be wrapped over lines
+            continue
         if session.auth_key:
             return session
-    # Never print the value: it gives full access to the account.
     raise SystemExit(
         "SPLUS_SESSION is not a complete session string. "
         "Copy only the long line starting with 1 that login.py prints."
     )
 
 
-# device_model must be set, otherwise spluslib puts the session in it.
 client = SplusClient(parse_session(SPLUS_SESSION), device_model="Soroush AI Bot")
 
 
@@ -332,7 +351,7 @@ async def handler(event):
     chat_id = str(extract_id(getattr(event, "chat_id", None)) or "default")
     sender_label = get_display_name(sender_id)
 
-    # Check active number guessing game first (anyone can guess by sending a number)
+    # بازی حدس عدد
     if chat_id in active_guess_games and raw_text.isdigit():
         guess = int(raw_text)
         game = active_guess_games[chat_id]
@@ -344,15 +363,15 @@ async def handler(event):
             total = add_score(chat_id, sender_id, 10)
             await safe_reply(
                 event,
-                f"BOOM! {sender_label} guessed {target} in {tries} tries! +10 pts (Total: {total})",
+                f"ترکوندی! {sender_label} عدد {target} رو تو {tries} حدس زد! +۱۰ امتیاز (کل: {total})",
             )
         elif guess < target:
-            await safe_reply(event, f"{guess} is too LOW! Try higher.")
+            await safe_reply(event, f"{guess} خیلی کمه! بالاتر بگو.")
         else:
-            await safe_reply(event, f"{guess} is too HIGH! Try lower.")
+            await safe_reply(event, f"{guess} خیلی زیاده! پایین‌تر بگو.")
         return
 
-    # Remove mention tag if present
+    # تشخیص تگ شدن
     mentioned = False
     cleaned_text = raw_text
     if MY_USERNAME:
@@ -363,7 +382,7 @@ async def handler(event):
 
     is_command = cleaned_text.startswith("/")
 
-    # Direct commands work anywhere in the group
+    # دستورات
     if is_command:
         parts = cleaned_text.split(maxsplit=1)
         cmd = parts[0].lower().split("@")[0]
@@ -372,46 +391,47 @@ async def handler(event):
         if cmd == "/help":
             await safe_reply(
                 event,
-                "Commands:\n"
+                "دستورات:\n"
                 "/mode chill|funny|savage|serious\n"
-                "/name YourName\n"
-                "/roast (reply to a message)\n"
-                "/guess (1-50 game, +10 pts)\n"
+                "/name اسمت\n"
+                "/roast (ریپلای روی پیام)\n"
+                "/guess (بازی ۱ تا ۵۰)\n"
                 "/riddle\n"
                 "/truth\n"
                 "/dare\n"
-                "/top (leaderboard)\n"
-                "/reset (clear chat memory)",
+                "/top\n"
+                "/reset",
             )
             return
 
         if cmd == "/reset":
             memory["histories"].pop(chat_id, None)
+            interaction_history.pop(chat_id, None)
             save_memory(memory)
-            await safe_reply(event, "Chat memory cleared. Scores and names are kept.")
+            await safe_reply(event, "حافظه این چت پاک شد.")
             return
 
         if cmd == "/name":
             if not arg:
-                await safe_reply(event, f"Your saved name: {sender_label}. Usage: /name Ali")
+                await safe_reply(event, f"اسم فعلی‌ت: {sender_label}\nاستفاده: /name علی")
                 return
             safe_name = arg[:24]
             memory["names"][str(sender_id)] = safe_name
             save_memory(memory)
-            await safe_reply(event, f"Got it! Saved your name as {safe_name}.")
+            await safe_reply(event, f"باشه، اسمت شد: {safe_name}")
             return
 
         if cmd == "/mode":
             if arg.lower() not in MODE_DESCRIPTIONS:
-                cur = memory["modes"].get(chat_id, "funny")
+                cur = memory["modes"].get(chat_id, "chill")
                 await safe_reply(
                     event,
-                    f"Current mode: {cur}\nOptions: chill, funny, savage, serious",
+                    f"حالت فعلی: {cur}\nگزینه‌ها: chill, funny, savage, serious",
                 )
                 return
             memory["modes"][chat_id] = arg.lower()
             save_memory(memory)
-            await safe_reply(event, f"Mode switched to: {arg.lower()}")
+            await safe_reply(event, f"حالت تغییر کرد به: {arg.lower()}")
             return
 
         if cmd == "/top":
@@ -421,13 +441,14 @@ async def handler(event):
         if cmd == "/guess":
             target = random.randint(1, 50)
             active_guess_games[chat_id] = {"target": target, "tries": 0}
-            await safe_reply(event, "Number game started! Guess a number from 1 to 50. Winner gets +10 pts!")
+            await safe_reply(event, "بازی شروع شد! یه عدد از ۱ تا ۵۰ حدس بزن. برنده +۱۰ امتیاز می‌گیره.")
             return
 
         if cmd in ("/roast", "/riddle", "/truth", "/dare"):
             if on_cooldown(sender_id):
                 return
-            thinking = await safe_reply(event, "Thinking...")
+            thinking = await safe_reply(event, "دارم فکر می‌کنم...")
+
             if cmd == "/roast":
                 target_text = arg
                 if getattr(event, "is_reply", False):
@@ -439,32 +460,33 @@ async def handler(event):
                                 or getattr(rep, "text", None)
                                 or ""
                             ).strip()
-                            rep_sender = get_display_name(extract_id(getattr(rep, "sender_id", None)))
+                            rep_sender = get_display_name(
+                                extract_id(getattr(rep, "sender_id", None))
+                            )
                             if rep_text:
-                                target_text = f"{rep_sender} said: {rep_text}"
+                                target_text = f"{rep_sender} گفته: {rep_text}"
                     except Exception:
                         pass
                 if not target_text:
-                    target_text = f"roast {sender_label} for asking for a roast with no target"
+                    target_text = f"خود {sender_label}"
                 prompt = (
                     "یه روست تند و واقعی به فارسی محاوره‌ای بنویس. "
                     "مثل رفیقی که داره محکم تیکه می‌ندازه. "
-                    "فحش دادن آزاد و حتی بهتره استفاده بشه. "
-                    "حداکثر ۲-۳ جمله. بدون عذرخواهی و بدون نرم حرف زدن. "
-                    "هدف: " + target_text
+                    "فحش دادن آزاده. حداکثر ۲-۳ جمله. بدون عذرخواهی. "
+                    f"هدف: {target_text}"
                 )
             elif cmd == "/riddle":
-                prompt = "Give one fun, clever riddle in Persian WITHOUT revealing the answer yet. Ask the group to guess."
+                prompt = "یه چیستان بامزه و باهوش به فارسی بگو، ولی جوابش رو نگو. از گروه بخواه حدس بزنن."
             elif cmd == "/truth":
-                prompt = "Give one funny, spicy, group-friendly Truth question in Persian (from Truth or Dare)."
+                prompt = "یه سوال حقیقت (Truth) بامزه و کمی تند برای گروه دوستونه به فارسی بگو."
             else:
-                prompt = "Give one funny, creative, group-friendly Dare challenge in Persian (from Truth or Dare)."
+                prompt = "یه چالش جرات (Dare) خلاق و بامزه برای گروه دوستونه به فارسی بگو."
 
             answer = await one_shot_ai(chat_id, prompt)
             await safe_send_or_edit(event, thinking, answer)
             return
 
-    # Regular AI chat: reply to bot or mention bot
+    # چت عادی فقط وقتی تگ یا ریپلای شده
     should_reply = mentioned
     if not should_reply and getattr(event, "is_reply", False):
         try:
@@ -481,17 +503,15 @@ async def handler(event):
         return
 
     if not cleaned_text:
-        cleaned_text = "hi"
+        cleaned_text = "سلام"
 
-    thinking = await safe_reply(event, "Thinking...")
+    thinking = await safe_reply(event, "دارم فکر می‌کنم...")
     answer = await ask_ai(chat_id, sender_label, cleaned_text)
     await safe_send_or_edit(event, thinking, answer)
 
 
 async def main():
     global MY_ID, MY_USERNAME
-    # Never start a phone login here: a server cannot type the code, and
-    # repeated code requests get the account FLOOD_WAIT.
     await client.connect()
     if not await client.is_user_authorized():
         raise SystemExit("SPLUS_SESSION is invalid or revoked. Run login.py again.")
@@ -499,7 +519,7 @@ async def main():
     MY_ID = extract_id(me)
     MY_USERNAME = extract_username(me)
     print(f"Logged in as id={MY_ID}, username={MY_USERNAME}")
-    print("AI Userbot is running with persistent memory, games, and roast mode...")
+    print("AI Userbot is running with Gemini...")
     await client.run_until_disconnected()
 
 
