@@ -16,9 +16,9 @@ GEMINI_API_KEY = os.environ.get(
     "GEMINI_API_KEY",
     "AQ.Ab8RN6Ij2l-WCWsPMUjcgGr7S7HQB97zqlSFhU0PSqVwKEuTHQ"
 ).strip()
-# اول مدل قوی‌تر، بعد مدل سبک‌تر (fallback)
+
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
-GEMINI_URL_TEMPLATE = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+
 MEMORY_FILE = "memory.json"
 MAX_HISTORY = 18
 COOLDOWN_SECONDS = 2.5
@@ -26,27 +26,13 @@ COOLDOWN_SECONDS = 2.5
 MY_ID = None
 MY_USERNAME = None
 
-# حافظه conversation برای Gemini
 interaction_history = {}
-
-# In-memory active games and cooldowns
 active_guess_games = {}
 user_cooldowns = {}
 
 JALALI_MONTHS = [
-    "",
-    "Farvardin",
-    "Ordibehesht",
-    "Khordad",
-    "Tir",
-    "Mordad",
-    "Shahrivar",
-    "Mehr",
-    "Aban",
-    "Azar",
-    "Dey",
-    "Bahman",
-    "Esfand",
+    "", "Farvardin", "Ordibehesht", "Khordad", "Tir", "Mordad",
+    "Shahrivar", "Mehr", "Aban", "Azar", "Dey", "Bahman", "Esfand",
 ]
 
 MODE_DESCRIPTIONS = {
@@ -176,17 +162,23 @@ Important:
 
 
 def post_json(url, data, headers=None):
+    final_headers = {"Content-Type": "application/json"}
+    if headers:
+        final_headers.update(headers)
+
     request = urllib.request.Request(
         url,
         data=json.dumps(data).encode("utf-8"),
-        headers={"Content-Type": "application/json", **(headers or {})},
+        headers=final_headers,
+        method="POST",
     )
     with urllib.request.urlopen(request, timeout=90) as response:
         return json.load(response)
 
 
-def call_gemini(model, chat_id, text, system_prompt):
-    url = GEMINI_URL_TEMPLATE.format(model=model, key=GEMINI_API_KEY)
+def call_gemini(model, text, system_prompt):
+    # فقط از هدر استفاده می‌کنیم (بدون ?key= در URL)
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
     body = {
         "system_instruction": {
@@ -204,7 +196,11 @@ def call_gemini(model, chat_id, text, system_prompt):
         }
     }
 
-    return post_json(url, body)
+    headers = {
+        "x-goog-api-key": GEMINI_API_KEY
+    }
+
+    return post_json(url, body, headers)
 
 
 def extract_text(result):
@@ -227,7 +223,7 @@ async def ask_ai(chat_id, sender_label, cleaned_text):
 
     for model in MODELS:
         try:
-            result = call_gemini(model, chat_id, full_prompt, system_prompt)
+            result = call_gemini(model, full_prompt, system_prompt)
             answer = extract_text(result)
             if answer:
                 return answer
@@ -247,7 +243,7 @@ async def one_shot_ai(chat_id, instruction):
 
     for model in MODELS:
         try:
-            result = call_gemini(model, chat_id, instruction, system_prompt)
+            result = call_gemini(model, instruction, system_prompt)
             answer = extract_text(result)
             if answer:
                 return answer
@@ -302,7 +298,6 @@ def format_leaderboard(chat_id):
     return "\n".join(lines)
 
 
-# چک کردن متغیرهای ضروری
 if not SPLUS_SESSION:
     raise SystemExit("SPLUS_SESSION is missing.")
 if not GEMINI_API_KEY:
@@ -310,7 +305,6 @@ if not GEMINI_API_KEY:
 
 
 def parse_session(value):
-    """Find the session string even if quotes or extra text were pasted with it."""
     value = value.removeprefix("SPLUS_SESSION=")
     candidate = ""
     for part in value.replace('"', " ").replace("'", " ").split():
@@ -382,7 +376,6 @@ async def handler(event):
 
     is_command = cleaned_text.startswith("/")
 
-    # دستورات
     if is_command:
         parts = cleaned_text.split(maxsplit=1)
         cmd = parts[0].lower().split("@")[0]
