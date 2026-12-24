@@ -12,10 +12,7 @@ from spluslib._base.sessions import StringSession
 
 # ====================== تنظیمات ======================
 SPLUS_SESSION = os.environ.get("SPLUS_SESSION", "").strip()
-GEMINI_API_KEY = os.environ.get(
-    "GEMINI_API_KEY",
-    "AQ.Ab8RN6J2zigZ8fGH1kpnIyjYmJeuU2ilq7S_n7Jpjl3JAcqlRg"
-).strip()
+GEMINI_API_KEY = os.environ.get("AQ.Ab8RN6L5h9xiL5MIamGrt_Dr5cR7Pzl46_YGzGUsw7_UPkfVMQ").strip()
 
 # اول مدل قوی‌تر، بعد مدل سبک‌تر (fallback)
 MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
