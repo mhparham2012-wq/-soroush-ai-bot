@@ -221,6 +221,7 @@ def extract_text(result):
 
 
 async def ask_ai(chat_id, sender_label, cleaned_text):
+    print("KEY STARTS WITH:", GEMINI_API_KEY[:12] if GEMINI_API_KEY else "EMPTY")
     system_prompt = build_system_prompt(chat_id)
     full_prompt = f"کاربر ({sender_label}): {cleaned_text}"
 
