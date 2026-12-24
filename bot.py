@@ -19,8 +19,7 @@ GEMINI_API_KEY = os.environ.get(
 
 # اول مدل قوی‌تر، بعد مدل سبک‌تر (fallback)
 MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
-GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
-
+GEMINI_URL_TEMPLATE = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
 MEMORY_FILE = "memory.json"
 MAX_HISTORY = 18
 COOLDOWN_SECONDS = 2.5
@@ -188,35 +187,38 @@ def post_json(url, data, headers=None):
 
 
 def call_gemini(model, chat_id, text, system_prompt):
+    url = GEMINI_URL_TEMPLATE.format(model=model, key=GEMINI_API_KEY)
+
     body = {
-        "model": model,
-        "input": text,
-        "system_instruction": system_prompt,
+        "system_instruction": {
+            "parts": [{"text": system_prompt}]
+        },
+        "contents": [
+            {
+                "role": "user",
+                "parts": [{"text": text}]
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.85,
+            "maxOutputTokens": 1024
+        }
     }
-    headers = {"x-goog-api-key": GEMINI_API_KEY}
 
-    if chat_id in interaction_history:
-        body["previous_interaction_id"] = interaction_history[chat_id]
-
-    try:
-        return post_json(GEMINI_URL, body, headers)
-    except urllib.error.HTTPError as error:
-        if error.code in (400, 403, 404) and body.pop("previous_interaction_id", None):
-            interaction_history.pop(chat_id, None)
-            return post_json(GEMINI_URL, body, headers)
-        raise
+    return post_json(url, body)
 
 
 def extract_text(result):
-    texts = []
-    for step in result.get("steps", []):
-        if step.get("type") == "user_input":
-            texts = []
-        elif step.get("type") == "model_output":
-            for part in step.get("content", []):
-                if part.get("type") == "text":
-                    texts.append(part.get("text", ""))
-    return "".join(texts).strip()
+    try:
+        candidates = result.get("candidates", [])
+        if not candidates:
+            return ""
+        parts = candidates[0].get("content", {}).get("parts", [])
+        texts = [p.get("text", "") for p in parts if "text" in p]
+        return "".join(texts).strip()
+    except Exception as e:
+        print(f"extract_text error: {e}")
+        return ""
 
 
 async def ask_ai(chat_id, sender_label, cleaned_text):
@@ -228,10 +230,9 @@ async def ask_ai(chat_id, sender_label, cleaned_text):
             result = call_gemini(model, chat_id, full_prompt, system_prompt)
             answer = extract_text(result)
             if answer:
-                interaction_history[chat_id] = result.get("id")
                 return answer
         except urllib.error.HTTPError as error:
-            err_body = error.read().decode("utf-8", "replace")[:300]
+            err_body = error.read().decode("utf-8", "replace")[:400]
             print(f"{model} HTTP {error.code}: {err_body}")
             continue
         except Exception as e:
@@ -242,7 +243,6 @@ async def ask_ai(chat_id, sender_label, cleaned_text):
 
 
 async def one_shot_ai(chat_id, instruction):
-    """برای دستورات یک‌بارمصرف مثل /roast و /riddle"""
     system_prompt = build_system_prompt(chat_id)
 
     for model in MODELS:
