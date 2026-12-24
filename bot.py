@@ -12,12 +12,10 @@ from spluslib._base.sessions import StringSession
 
 # ====================== تنظیمات ======================
 SPLUS_SESSION = os.environ.get("SPLUS_SESSION", "").strip()
-GEMINI_API_KEY = os.environ.get(
-    "GEMINI_API_KEY",
-    "AQ.Ab8RN6Ij2l-WCWsPMUjcgGr7S7HQB97zqlSFhU0PSqVwKEuTHQ"
-).strip()
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 
-MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]  # اول قوی، بعد سبک‌تر
 
 MEMORY_FILE = "memory.json"
 MAX_HISTORY = 18
@@ -26,7 +24,6 @@ COOLDOWN_SECONDS = 2.5
 MY_ID = None
 MY_USERNAME = None
 
-interaction_history = {}
 active_guess_games = {}
 user_cooldowns = {}
 
@@ -176,345 +173,40 @@ def post_json(url, data, headers=None):
         return json.load(response)
 
 
-def call_gemini(model, text, system_prompt):
-    # فقط از هدر استفاده می‌کنیم (بدون ?key= در URL)
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-
+def call_groq(messages, model, temperature=0.85, max_tokens=1024):
     body = {
-        "system_instruction": {
-            "parts": [{"text": system_prompt}]
-        },
-        "contents": [
-            {
-                "role": "user",
-                "parts": [{"text": text}]
-            }
-        ],
-        "generationConfig": {
-            "temperature": 0.85,
-            "maxOutputTokens": 1024
-        }
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
     }
-
     headers = {
-        "x-goog-api-key": GEMINI_API_KEY
+        "Authorization": f"Bearer {GROQ_API_KEY}"
     }
-
-    return post_json(url, body, headers)
+    return post_json(GROQ_URL, body, headers)
 
 
 def extract_text(result):
     try:
-        candidates = result.get("candidates", [])
-        if not candidates:
-            return ""
-        parts = candidates[0].get("content", {}).get("parts", [])
-        texts = [p.get("text", "") for p in parts if "text" in p]
-        return "".join(texts).strip()
+        return result["choices"][0]["message"]["content"].strip()
     except Exception as e:
         print(f"extract_text error: {e}")
         return ""
 
 
 async def ask_ai(chat_id, sender_label, cleaned_text):
-    print("KEY STARTS WITH:", GEMINI_API_KEY[:12] if GEMINI_API_KEY else "EMPTY")
     system_prompt = build_system_prompt(chat_id)
-    full_prompt = f"کاربر ({sender_label}): {cleaned_text}"
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": f"کاربر ({sender_label}): {cleaned_text}"},
+    ]
 
     for model in MODELS:
         try:
-            result = call_gemini(model, full_prompt, system_prompt)
+            result = call_groq(messages, model)
             answer = extract_text(result)
             if answer:
                 return answer
         except urllib.error.HTTPError as error:
             err_body = error.read().decode("utf-8", "replace")[:400]
-            print(f"{model} HTTP {error.code}: {err_body}")
-            continue
-        except Exception as e:
-            print(f"{model} error: {e}")
-            continue
-
-    return "الان نتونستم جواب بدم، یه کم دیگه دوباره امتحان کن."
-
-
-async def one_shot_ai(chat_id, instruction):
-    system_prompt = build_system_prompt(chat_id)
-
-    for model in MODELS:
-        try:
-            result = call_gemini(model, instruction, system_prompt)
-            answer = extract_text(result)
-            if answer:
-                return answer
-        except Exception as e:
-            print(f"one_shot {model} error: {e}")
-            continue
-
-    return "نتونستم چیزی بسازم، دوباره امتحان کن."
-
-
-async def safe_reply(event, text):
-    if not text or not str(text).strip():
-        return
-    try:
-        return await event.reply(str(text))
-    except Exception as e:
-        print(f"Reply error: {e}")
-        return None
-
-
-async def safe_send_or_edit(event, thinking_msg, text):
-    if not text or not str(text).strip():
-        text = "نتونستم جواب بدم."
-    try:
-        if thinking_msg is not None and hasattr(thinking_msg, "edit"):
-            await thinking_msg.edit(str(text))
-            return
-    except Exception:
-        pass
-    await safe_reply(event, text)
-
-
-def on_cooldown(sender_id):
-    now = time.time()
-    last = user_cooldowns.get(str(sender_id), 0)
-    if now - last < COOLDOWN_SECONDS:
-        return True
-    user_cooldowns[str(sender_id)] = now
-    return False
-
-
-def format_leaderboard(chat_id):
-    cid = str(chat_id)
-    scores = memory["scores"].get(cid, {})
-    if not scores:
-        return "هنوز امتیازی ثبت نشده. با /guess شروع کن!"
-    sorted_items = sorted(scores.items(), key=lambda x: x[1], reverse=True)[:10]
-    lines = ["جدول امتیاز گروه:"]
-    for idx, (sid, pts) in enumerate(sorted_items, start=1):
-        name = memory["names"].get(sid, f"user_{sid}")
-        lines.append(f"{idx}. {name} → {pts} امتیاز")
-    return "\n".join(lines)
-
-
-if not SPLUS_SESSION:
-    raise SystemExit("SPLUS_SESSION is missing.")
-if not GEMINI_API_KEY:
-    raise SystemExit("GEMINI_API_KEY is missing.")
-
-
-def parse_session(value):
-    value = value.removeprefix("SPLUS_SESSION=")
-    candidate = ""
-    for part in value.replace('"', " ").replace("'", " ").split():
-        candidate += part
-        try:
-            session = StringSession(candidate)
-        except Exception:
-            continue
-        if session.auth_key:
-            return session
-    raise SystemExit(
-        "SPLUS_SESSION is not a complete session string. "
-        "Copy only the long line starting with 1 that login.py prints."
-    )
-
-
-client = SplusClient(parse_session(SPLUS_SESSION), device_model="Soroush AI Bot")
-
-
-@client.on_message()
-async def handler(event):
-    if not getattr(event, "is_group", False):
-        return
-
-    sender_id = extract_id(getattr(event, "sender_id", None))
-    if MY_ID is not None and sender_id == MY_ID:
-        return
-
-    raw_text = (
-        getattr(event, "raw_text", None)
-        or getattr(event, "text", None)
-        or getattr(event, "message", None)
-        or ""
-    ).strip()
-    if not raw_text:
-        return
-
-    chat_id = str(extract_id(getattr(event, "chat_id", None)) or "default")
-    sender_label = get_display_name(sender_id)
-
-    # بازی حدس عدد
-    if chat_id in active_guess_games and raw_text.isdigit():
-        guess = int(raw_text)
-        game = active_guess_games[chat_id]
-        target = game["target"]
-        game["tries"] += 1
-        if guess == target:
-            tries = game["tries"]
-            del active_guess_games[chat_id]
-            total = add_score(chat_id, sender_id, 10)
-            await safe_reply(
-                event,
-                f"ترکوندی! {sender_label} عدد {target} رو تو {tries} حدس زد! +۱۰ امتیاز (کل: {total})",
-            )
-        elif guess < target:
-            await safe_reply(event, f"{guess} خیلی کمه! بالاتر بگو.")
-        else:
-            await safe_reply(event, f"{guess} خیلی زیاده! پایین‌تر بگو.")
-        return
-
-    # تشخیص تگ شدن
-    mentioned = False
-    cleaned_text = raw_text
-    if MY_USERNAME:
-        pattern = rf"@{re.escape(MY_USERNAME)}\b"
-        if re.search(pattern, raw_text, flags=re.IGNORECASE):
-            mentioned = True
-            cleaned_text = re.sub(pattern, "", raw_text, flags=re.IGNORECASE).strip()
-
-    is_command = cleaned_text.startswith("/")
-
-    if is_command:
-        parts = cleaned_text.split(maxsplit=1)
-        cmd = parts[0].lower().split("@")[0]
-        arg = parts[1].strip() if len(parts) > 1 else ""
-
-        if cmd == "/help":
-            await safe_reply(
-                event,
-                "دستورات:\n"
-                "/mode chill|funny|savage|serious\n"
-                "/name اسمت\n"
-                "/roast (ریپلای روی پیام)\n"
-                "/guess (بازی ۱ تا ۵۰)\n"
-                "/riddle\n"
-                "/truth\n"
-                "/dare\n"
-                "/top\n"
-                "/reset",
-            )
-            return
-
-        if cmd == "/reset":
-            memory["histories"].pop(chat_id, None)
-            interaction_history.pop(chat_id, None)
-            save_memory(memory)
-            await safe_reply(event, "حافظه این چت پاک شد.")
-            return
-
-        if cmd == "/name":
-            if not arg:
-                await safe_reply(event, f"اسم فعلی‌ت: {sender_label}\nاستفاده: /name علی")
-                return
-            safe_name = arg[:24]
-            memory["names"][str(sender_id)] = safe_name
-            save_memory(memory)
-            await safe_reply(event, f"باشه، اسمت شد: {safe_name}")
-            return
-
-        if cmd == "/mode":
-            if arg.lower() not in MODE_DESCRIPTIONS:
-                cur = memory["modes"].get(chat_id, "chill")
-                await safe_reply(
-                    event,
-                    f"حالت فعلی: {cur}\nگزینه‌ها: chill, funny, savage, serious",
-                )
-                return
-            memory["modes"][chat_id] = arg.lower()
-            save_memory(memory)
-            await safe_reply(event, f"حالت تغییر کرد به: {arg.lower()}")
-            return
-
-        if cmd == "/top":
-            await safe_reply(event, format_leaderboard(chat_id))
-            return
-
-        if cmd == "/guess":
-            target = random.randint(1, 50)
-            active_guess_games[chat_id] = {"target": target, "tries": 0}
-            await safe_reply(event, "بازی شروع شد! یه عدد از ۱ تا ۵۰ حدس بزن. برنده +۱۰ امتیاز می‌گیره.")
-            return
-
-        if cmd in ("/roast", "/riddle", "/truth", "/dare"):
-            if on_cooldown(sender_id):
-                return
-            thinking = await safe_reply(event, "دارم فکر می‌کنم...")
-
-            if cmd == "/roast":
-                target_text = arg
-                if getattr(event, "is_reply", False):
-                    try:
-                        rep = await event.get_reply_message()
-                        if rep is not None:
-                            rep_text = (
-                                getattr(rep, "raw_text", None)
-                                or getattr(rep, "text", None)
-                                or ""
-                            ).strip()
-                            rep_sender = get_display_name(
-                                extract_id(getattr(rep, "sender_id", None))
-                            )
-                            if rep_text:
-                                target_text = f"{rep_sender} گفته: {rep_text}"
-                    except Exception:
-                        pass
-                if not target_text:
-                    target_text = f"خود {sender_label}"
-                prompt = (
-                    "یه روست تند و واقعی به فارسی محاوره‌ای بنویس. "
-                    "مثل رفیقی که داره محکم تیکه می‌ندازه. "
-                    "فحش دادن آزاده. حداکثر ۲-۳ جمله. بدون عذرخواهی. "
-                    f"هدف: {target_text}"
-                )
-            elif cmd == "/riddle":
-                prompt = "یه چیستان بامزه و باهوش به فارسی بگو، ولی جوابش رو نگو. از گروه بخواه حدس بزنن."
-            elif cmd == "/truth":
-                prompt = "یه سوال حقیقت (Truth) بامزه و کمی تند برای گروه دوستونه به فارسی بگو."
-            else:
-                prompt = "یه چالش جرات (Dare) خلاق و بامزه برای گروه دوستونه به فارسی بگو."
-
-            answer = await one_shot_ai(chat_id, prompt)
-            await safe_send_or_edit(event, thinking, answer)
-            return
-
-    # چت عادی فقط وقتی تگ یا ریپلای شده
-    should_reply = mentioned
-    if not should_reply and getattr(event, "is_reply", False):
-        try:
-            reply_msg = await event.get_reply_message()
-            if reply_msg is not None and extract_id(getattr(reply_msg, "sender_id", None)) == MY_ID:
-                should_reply = True
-        except Exception as e:
-            print(f"Reply check error: {e}")
-
-    if not should_reply:
-        return
-
-    if on_cooldown(sender_id):
-        return
-
-    if not cleaned_text:
-        cleaned_text = "سلام"
-
-    thinking = await safe_reply(event, "دارم فکر می‌کنم...")
-    answer = await ask_ai(chat_id, sender_label, cleaned_text)
-    await safe_send_or_edit(event, thinking, answer)
-
-
-async def main():
-    global MY_ID, MY_USERNAME
-    await client.connect()
-    if not await client.is_user_authorized():
-        raise SystemExit("SPLUS_SESSION is invalid or revoked. Run login.py again.")
-    me = await client.get_me()
-    MY_ID = extract_id(me)
-    MY_USERNAME = extract_username(me)
-    print(f"Logged in as id={MY_ID}, username={MY_USERNAME}")
-    print("AI Userbot is running with Gemini...")
-    await client.run_until_disconnected()
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
+            print(f"{model
