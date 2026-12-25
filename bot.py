@@ -13,8 +13,10 @@ SPLUS_SESSION = os.environ.get("SPLUS_SESSION", "").strip()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 
-# Tried in order: if the first one fails or hits its limit, the next one is used.
-MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+# Tried in order: the fast model first, the second one is only a backup.
+# The value is reasoning_effort (3.8 Flash does not accept "minimal").
+MODELS = {"gemini-3.5-flash-lite": "minimal", "gemini-3.8-flash": "low"}
+REQUEST_TIMEOUT = 20  # seconds to wait before moving to the next model
 
 MEMORY_FILE = "memory.json"
 MAX_HISTORY = 18
@@ -167,13 +169,14 @@ async def call_gemini(messages, max_tokens=2048):
         "Content-Type": "application/json",
     }
     error_text = "Gemini error: try again later."
-    for model in MODELS:
+    for model, effort in MODELS.items():
+        started = time.time()
         # No "temperature": these Gemini models deprecated it.
         payload = {
             "model": model,
             "messages": messages,
             "max_tokens": max_tokens,
-            "reasoning_effort": "low",
+            "reasoning_effort": effort,
         }
         try:
             async with aiohttp.ClientSession() as session:
@@ -181,7 +184,7 @@ async def call_gemini(messages, max_tokens=2048):
                     GEMINI_URL,
                     headers=headers,
                     json=payload,
-                    timeout=aiohttp.ClientTimeout(total=45),
+                    timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
                 ) as resp:
                     if resp.status != 200:
                         body = await resp.text()
@@ -194,11 +197,12 @@ async def call_gemini(messages, max_tokens=2048):
             if choices:
                 content = (choices[0].get("message", {}).get("content") or "").strip()
             if content:
+                print(f"Answered by {model} in {time.time() - started:.1f}s")
                 return content, None
             print(f"Gemini returned empty content ({model}).")
             error_text = "Reply came out empty. Try again."
         except Exception as e:
-            print(f"Request exception ({model}): {e}")
+            print(f"Request exception ({model}): {type(e).__name__} {e}")
             error_text = f"Connection error: {e}"
     return None, error_text
 
@@ -319,7 +323,6 @@ async def handler(event):
     raw_text = (
         getattr(event, "raw_text", None)
         or getattr(event, "text", None)
-        or getattr(event, "message", None)
         or ""
     ).strip()
     if not raw_text:
