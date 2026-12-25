@@ -22,6 +22,9 @@ MEMORY_FILE = "memory.json"
 MAX_HISTORY = 18
 COOLDOWN_SECONDS = 2.5
 
+# The bot ignores these users completely (usernames in lowercase, without @).
+BLOCKED_USERNAMES = {"kasilazy"}
+
 MY_ID = None
 MY_USERNAME = None
 
@@ -97,6 +100,15 @@ def extract_username(value):
 def get_display_name(sender_id):
     sid = str(sender_id)
     return memory["names"].get(sid, f"user_{sid}")
+
+
+async def is_blocked(message):
+    try:
+        sender = await message.get_sender()
+    except Exception as e:
+        print(f"Sender check error: {e}")
+        return False
+    return (extract_username(sender) or "").lower() in BLOCKED_USERNAMES
 
 
 def add_score(chat_id, sender_id, points):
@@ -319,6 +331,8 @@ async def handler(event):
     sender_id = extract_id(getattr(event, "sender_id", None))
     if MY_ID is not None and sender_id == MY_ID:
         return
+    if await is_blocked(event):
+        return
 
     raw_text = (
         getattr(event, "raw_text", None)
@@ -426,6 +440,13 @@ async def handler(event):
         if cmd in ("/roast", "/riddle", "/truth", "/dare"):
             if on_cooldown(sender_id):
                 return
+            if cmd == "/roast" and getattr(event, "is_reply", False):
+                try:
+                    rep = await event.get_reply_message()
+                    if rep is not None and await is_blocked(rep):
+                        return  # never read a blocked user's message
+                except Exception as e:
+                    print(f"Reply check error: {e}")
             thinking = await safe_reply(event, "Thinking...")
             if cmd == "/roast":
                 target_text = arg
