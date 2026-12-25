@@ -169,7 +169,7 @@ async def call_gemini(messages, max_tokens=2048):
         "Content-Type": "application/json",
     }
     error_text = "Gemini error: try again later."
-    for model, effort in MODELS.items():
+    for model, effort in list(MODELS.items()) * 2:
         started = time.time()
         # No "temperature": these Gemini models deprecated it.
         payload = {
