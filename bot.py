@@ -23,7 +23,7 @@ MAX_HISTORY = 18
 COOLDOWN_SECONDS = 2.5
 
 # The bot ignores these users completely (usernames in lowercase, without @).
-BLOCKED_USERNAMES = {"kianxx1234"}
+BLOCKED_USERNAMES = {"kianxx1234", "thor123"}
 
 # Only these users can use /reset (usernames in lowercase, without @).
 ADMIN_USERNAMES = {"the_real_dr_doom"}
