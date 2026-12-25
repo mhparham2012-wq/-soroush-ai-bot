@@ -23,7 +23,7 @@ MAX_HISTORY = 18
 COOLDOWN_SECONDS = 2.5
 
 # The bot ignores these users completely (usernames in lowercase, without @).
-BLOCKED_USERNAMES = {"kasilazy"}
+BLOCKED_USERNAMES = {""}
 
 MY_ID = None
 MY_USERNAME = None
