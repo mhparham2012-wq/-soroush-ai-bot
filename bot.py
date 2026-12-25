@@ -18,7 +18,7 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/compl
 MODELS = {"gemini-3.5-flash-lite": "minimal", "gemini-3.8-flash": "low"}
 REQUEST_TIMEOUT = 20  # seconds to wait before moving to the next model
 
-MEMORY_FILE = "memory.json"
+MEMORY_FILE = "/data/memory.json"
 MAX_HISTORY = 18
 COOLDOWN_SECONDS = 2.5
 
