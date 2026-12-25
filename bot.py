@@ -25,6 +25,9 @@ COOLDOWN_SECONDS = 2.5
 # The bot ignores these users completely (usernames in lowercase, without @).
 BLOCKED_USERNAMES = {""}
 
+# Only these users can use /reset (usernames in lowercase, without @).
+ADMIN_USERNAMES = {"the_real_dr_doom"}
+
 MY_ID = None
 MY_USERNAME = None
 
@@ -102,13 +105,17 @@ def get_display_name(sender_id):
     return memory["names"].get(sid, f"user_{sid}")
 
 
-async def is_blocked(message):
+async def sender_username(message):
     try:
         sender = await message.get_sender()
     except Exception as e:
         print(f"Sender check error: {e}")
-        return False
-    return (extract_username(sender) or "").lower() in BLOCKED_USERNAMES
+        return ""
+    return (extract_username(sender) or "").lower()
+
+
+async def is_blocked(message):
+    return await sender_username(message) in BLOCKED_USERNAMES
 
 
 def add_score(chat_id, sender_id, points):
@@ -394,11 +401,14 @@ async def handler(event):
                 "/truth\n"
                 "/dare\n"
                 "/top (leaderboard)\n"
-                "/reset (clear chat memory)",
+                "/reset (clear chat memory, admin only)",
             )
             return
 
         if cmd == "/reset":
+            if await sender_username(event) not in ADMIN_USERNAMES:
+                await safe_reply(event, "🔒 این دستور قفله، فقط ادمین می‌تونه ریست کنه.")
+                return
             memory["histories"].pop(chat_id, None)
             save_memory(memory)
             await safe_reply(event, "Chat memory cleared. Scores and names are kept.")
